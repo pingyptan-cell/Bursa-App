@@ -77,12 +77,13 @@ if res:
     st.subheader(f"精选结果（按 {res['asof']} 收市数据）")
     if res["note"]: st.warning(res["note"])
     st.caption(f"分析了 {res['count']} 只。改设定后要重新按「运行分析」。")
-    if not res["top"]:
-        st.info("没有股票符合条件，今天不买。")
-    else:
-        st.dataframe(pd.DataFrame([{"代码": r["ticker"][:4], "公司": r["name"], "总分": r["total"],
+    nbuy = sum(not r["why"] for r in res["rows"])
+    (st.success if nbuy else st.warning)(f"{len(res['rows'])} 只候选中，{nbuy} 只符合全部条件（可以买）。" + ("" if nbuy else "今天建议空仓观望，下面仍列出分数最高的供参考。"))
+    if True:
+        st.dataframe(pd.DataFrame([{"结论": "✅ 可以买" if not r["why"] else "⛔ 不买", "不买原因": "；".join(r["why"]),
+            "代码": r["ticker"][:4], "公司": r["name"], "总分": r["total"],
             "收市": r["close"], "买进": f"{r['buy_lo']:.3f}-{r['buy_hi']:.3f}", "止损": r["stop"],
-            "目标1": r["t1"], "目标2": r["t2"], "回报比": r["rr"], "lot": r["lots"]} for r in res["top"]]),
+            "目标1": r["t1"], "目标2": r["t2"], "回报比": r["rr"], "lot": r["lots"]} for r in res["rows"]]),
             hide_index=True, width="stretch")
         plans = {r["ticker"][:4]: r for r in res["top"]}
     with st.expander("回测（先看这里再决定要不要用真钱）"):

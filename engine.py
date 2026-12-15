@@ -179,7 +179,7 @@ def run():
     if not data: raise RuntimeError("下载不到行情（数据源可能限流），请过几分钟再试。")
     ind = {t: indicators(d) for t, d in data.items()}
     asof = max(d.index[-1] for d in ind.values()).date()
-    cand = sorted((t for t in ind if ind[t].ok.iloc[-1]), key=lambda t: -ind[t].tech.iloc[-1])[:40]
+    cand = sorted(ind, key=lambda t: -ind[t].tech.iloc[-1])[:40]   # 不合格的也保留，后面标明原因
     info = {t: fundamentals(t) for t in cand}
     pes = pd.DataFrame([(i.get("sector"), i.get("trailingPE")) for i in info.values()], columns=["s","pe"])
     sector_pe = pes[pes.pe > 0].groupby("s").pe.median().to_dict()
@@ -188,23 +188,34 @@ def run():
     for t in cand:
         x, p = ind[t].iloc[-1], plan(ind[t])
         vs, miss = value_score(info[t], sector_pe)
-        if p["rr"] < MIN_RR or miss >= 3 or p["lots"] < 1: continue
-        rows.append(dict(ticker=t, name=info[t].get("longName") or info[t].get("shortName") or t,
+        why = []
+        if x.value < MIN_VALUE_RM: why.append(f"成交太淡（日均 RM{x.value/1e6:.1f}M）")
+        if x.Close < MIN_PRICE: why.append("股价低于下限")
+        if x.rsi >= 75: why.append(f"已超买（RSI {x.rsi:.0f}）")
+        if x.Close <= x.ma200: why.append("在200天线下，长期趋势弱")
+        if p["rr"] < MIN_RR: why.append(f"风险回报比只有 1:{p['rr']}，低于 1:{MIN_RR}")
+        if miss >= 3: why.append("基本面数据不足")
+        if p["lots"] < 1: why.append("按风险设定买不起 1 lot")
+        rows.append(dict(why=why, verdict="可以买（等回到买进区）" if not why else "不买",
+                         ticker=t, name=info[t].get("longName") or info[t].get("shortName") or t,
                          total=round((float(x.tech)+vs)*100/max(sum(WEIGHTS.values()), 1), 1), value=vs, miss=miss, **p,
                          trend=x.s_trend, vol=x.s_vol, cmf=x.cmf, vr=x.vr, rsi=x.rsi))
-    top = sorted(rows, key=lambda r: -r["total"])[:5]
+    rows.sort(key=lambda r: (bool(r["why"]), -r["total"]))   # 可以买的排前面
+    top = rows[:5]
     bt = "【持有3天】" + backtest(ind, 3) + "【持有5天】" + backtest(ind, 5)
 
     e = html.escape
     out = [f"<meta charset='utf-8'><style>body{{font-family:sans-serif;max-width:760px;margin:auto}}table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #ccc;padding:5px;text-align:left}}</style>",
            f"<h2>马股短线精选（数据截至 {asof} 收市）</h2><p><b>纪律：</b>5只是观察名单，最多买 {MAX_POS} 只；没回到买进区间就不买；跌破止损就卖；到第一目标先卖一半（只有 1 lot 就全卖）；第 {HOLD_DAYS} 天收市前清仓。</p><p>分析了 {len(ind)} 只股票。{e(bt)}</p>"]
-    if len(top) < 5:
-        out.append(f"<p><b>今天只有 {len(top)} 只符合条件，不勉强凑数。</b></p>")
+    nbuy = sum(not r["why"] for r in rows)
+    out.append(f"<p><b>结论：{len(rows)} 只候选里，{nbuy} 只符合全部条件（可以买）。"
+               + ("" if nbuy else "今天没有股票通过，建议空仓观望；下面仍列出分数最高的 5 只供参考。") + "</b></p>")
     for k, r in enumerate(top, 1):
         i, code = info[r["ticker"]], r["ticker"][:4]
         flow = "资金流入" if r["cmf"] > 0.05 else "资金流出" if r["cmf"] < -0.05 else "进出平衡"
         fmt = lambda v, f: "无数据" if v is None else format(v, f)
-        out.append(f"<h3>{k}. {e(r['name'])}（{code}）总分 {r['total']}/100</h3><table>"
+        out.append(f"<h3>{k}. {e(r['name'])}（{code}）总分 {r['total']}/100 — {'✅ 可以买' if not r['why'] else '⛔ 不买'}</h3>"
+          + (f"<p>不买原因：{e('；'.join(r['why']))}。以下价位仅供观察。</p>" if r['why'] else "") + "<table>"
           f"<tr><th>收市价</th><td>RM {r['close']:.3f}</td></tr>"
           f"<tr><th>买进区间</th><td>RM {r['buy_lo']:.3f} – {r['buy_hi']:.3f}（不追高）</td></tr>"
           f"<tr><th>卖出目标</th><td>第一 RM {r['t1']:.3f}；第二 RM {r['t2']:.3f}</td></tr>"
@@ -221,4 +232,4 @@ def run():
           + f"</ul><p><a href='https://www.klsescreener.com/v2/stocks/view/{code}'>KLSE Screener 查公告和季报</a></p>")
     out.append("<p><small>区间是按近20天波动算出的统计范围，不是走势预测。本报告只供研究，不是投资建议。</small></p>")
     report = "".join(out)
-    return dict(report=report, top=top, data=data, asof=asof, backtest=bt, count=len(ind), note=NOTE)
+    return dict(report=report, top=top, rows=rows, data=data, asof=asof, backtest=bt, count=len(ind), note=NOTE)
