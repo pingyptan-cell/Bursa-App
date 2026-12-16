@@ -79,6 +79,12 @@ if res:
     st.caption(f"分析了 {res['count']} 只。改设定后要重新按「运行分析」。")
     nbuy = sum(not r["why"] for r in res["rows"])
     (st.success if nbuy else st.warning)(f"{len(res['rows'])} 只候选中，{nbuy} 只符合全部条件（可以买）。" + ("" if nbuy else "今天建议空仓观望，下面仍列出分数最高的供参考。"))
+    from collections import Counter
+    cnt = Counter(w.split("（")[0].split("，")[0].split(" 1:")[0] for r in res["rows"] for w in r["why"])
+    if cnt:
+        with st.expander("为什么不买？各门槛卡住了几只", expanded=not nbuy):
+            st.table(pd.DataFrame(cnt.most_common(), columns=["原因", "只数"]))
+            st.caption("卡住最多的那一项，就是该考虑放宽的设定。")
     if True:
         st.dataframe(pd.DataFrame([{"结论": "✅ 可以买" if not r["why"] else "⛔ 不买", "不买原因": "；".join(r["why"]),
             "代码": r["ticker"][:4], "公司": r["name"], "总分": r["total"],

@@ -62,7 +62,7 @@ def download(tickers):
 def indicators(d):
     d = d.copy()
     c, h, l, v = d.Close, d.High, d.Low, d.Volume
-    for n in (10, 20, 50, 200): d[f"ma{n}"] = c.rolling(n).mean()
+    for n in (10, 20, 50, 90): d[f"ma{n}"] = c.rolling(n).mean()
     tr = pd.concat([h-l, (h-c.shift()).abs(), (l-c.shift()).abs()], axis=1).max(axis=1)
     d["atr"] = tr.ewm(alpha=1/14, adjust=False).mean()
     diff = c.diff()
@@ -81,14 +81,14 @@ def indicators(d):
     d["res"] = h.rolling(60).max()
 
     # 短线权重：进出量 35、动能 20、趋势 15、位置 15
-    d["s_trend"] = 5*(c > d.ma10) + 4*(d.ma10 > d.ma20) + 3*(d.ma20 > d.ma50) + 3*(c > d.ma200)
+    d["s_trend"] = 5*(c > d.ma10) + 4*(d.ma10 > d.ma20) + 3*(d.ma20 > d.ma50) + 3*(c > d.ma90)
     d["s_vol"] = 12*(d.cmf/0.2).clip(0, 1) + 8*d.obv_up + 15*((d.vr-0.8)/0.7).clip(0, 1)*(c > c.shift(3))
     d["s_mom"] = 7*((d.rsi >= 48) & (d.rsi <= 68)) + 7*(d["hist"] > d["hist"].shift()) + 6*(c > c.shift(3))
     pos = ((c - d["sup"]) / (d.res - d["sup"]).replace(0, np.nan)).clip(0, 1)
     d["s_pos"] = (15*(1-pos)).fillna(0)
     W = WEIGHTS
     d["tech"] = d.s_trend*W["trend"]/15 + d.s_vol*W["vol"]/35 + d.s_mom*W["mom"]/20 + d.s_pos*W["pos"]/15
-    d["ok"] = (d.value >= MIN_VALUE_RM) & (c >= MIN_PRICE) & (d.rsi < 75) & (c > d.ma200)
+    d["ok"] = (d.value >= MIN_VALUE_RM) & (c >= MIN_PRICE) & (d.rsi < 75) & (c > d.ma90)
     return d
 
 # ---------- 3. 性价比（基本面）15 分 ----------
@@ -192,11 +192,10 @@ def run():
         if x.value < MIN_VALUE_RM: why.append(f"成交太淡（日均 RM{x.value/1e6:.1f}M）")
         if x.Close < MIN_PRICE: why.append("股价低于下限")
         if x.rsi >= 75: why.append(f"已超买（RSI {x.rsi:.0f}）")
-        if x.Close <= x.ma200: why.append("在200天线下，长期趋势弱")
+        if x.Close <= x.ma90: why.append("在90天线下，中期趋势弱")
         if p["rr"] < MIN_RR: why.append(f"风险回报比只有 1:{p['rr']}，低于 1:{MIN_RR}")
-        if miss >= 3: why.append("基本面数据不足")
         if p["lots"] < 1: why.append("按风险设定买不起 1 lot")
-        rows.append(dict(why=why, verdict="可以买（等回到买进区）" if not why else "不买",
+        rows.append(dict(why=why, note=("基本面数据缺 %d 项，该部分按中性分计算" % miss) if miss >= 3 else "", verdict="可以买（等回到买进区）" if not why else "不买",
                          ticker=t, name=info[t].get("longName") or info[t].get("shortName") or t,
                          total=round((float(x.tech)+vs)*100/max(sum(WEIGHTS.values()), 1), 1), value=vs, miss=miss, **p,
                          trend=x.s_trend, vol=x.s_vol, cmf=x.cmf, vr=x.vr, rsi=x.rsi))
